@@ -1,0 +1,21 @@
+# Maven
+**/target/
+
+# IntelliJ
+**/.idea/
+*.iml
+
+# H2 Database
+**/data/
+*.mv.db
+*.trace.db
+
+# Secrets
+.env
+**/.env
+**/.env.*
+*.jks
+*.p12
+
+# Logs
+*.log
