@@ -33,6 +33,6 @@ RD installment POST (account must be RD, amount is monthly installment):
 - No RD payment schedule or actual money movement; only simulated records.
 - FD funding allowed once per account; RD installments once per installment number, but simultaneous requests need stronger database-level concurrency guarantees beyond the reference-code uniqueness constraint.
 - `referenceCode` is an idempotency key for sequential retries; do not reuse for a different payment.
-- The demo accepts the `product-rate-service` JWT audience and shared signing key for compatibility. **Not production security isolation.** Only PRODUCT_ADMIN is allowed to call these APIs.
+- The demo accepts the `product-rate-service` JWT audience and shared signing key for compatibility. **Not production security isolation.** Only `ROLE_DEPOSIT_STAFF`, `ROLE_DEPOSIT_CHECKER`, or `ROLE_ADMIN` roles are allowed to call these APIs.
 - No integration with Interest & Maturity Service or real settlement; do not claim a transaction changes maturity or account balances.
 - Do not commit `data/` or secrets to GitHub.
