@@ -285,7 +285,7 @@ public class RateVersionServiceImpl implements RateVersionService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'RATE_MAKER', 'RATE_CHECKER', 'AUDITOR', 'PRODUCT_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'RATE_MAKER', 'RATE_CHECKER', 'AUDITOR', 'PRODUCT_ADMIN', 'PRODUCT_ADMINISTRATOR')")
     public RateVersionResponse getApplicableRate(
             String productCode,
             String customerSegment,
