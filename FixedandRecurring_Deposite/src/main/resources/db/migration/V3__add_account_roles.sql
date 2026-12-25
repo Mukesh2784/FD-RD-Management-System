@@ -1,0 +1,5 @@
+INSERT INTO roles (role_name) VALUES
+    ('ROLE_PRODUCT_ADMINISTRATOR'),
+    ('ROLE_RATE_MAKER'),
+    ('ROLE_RATE_CHECKER'),
+    ('ROLE_AUDITOR');
