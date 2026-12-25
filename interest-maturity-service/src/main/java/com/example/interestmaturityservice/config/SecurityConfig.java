@@ -1,19 +1,22 @@
 package com.example.interestmaturityservice.config;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.*;
-import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.*;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.*;
 import org.springframework.security.web.SecurityFilterChain;
@@ -22,14 +25,23 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SecurityConfig {
 
     @Bean
-    JwtDecoder decoder(@Value("${security.jwt.secret}") String secret,
-                       @Value("${security.jwt.issuer}") String issuer,
-                       @Value("${security.jwt.audience}") String audience) {
-        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length < 32) throw new IllegalStateException("JWT_SECRET must be at least 32 bytes");
+    public JwtDecoder decoder(
+            @Value("${spring.security.oauth2.resourceserver.jwt.public-key-location}") Resource publicKeyResource,
+            @Value("${security.jwt.issuer}") String issuer,
+            @Value("${security.jwt.audience}") String audience) throws Exception {
+        String pem;
+        try (var inputStream = publicKeyResource.getInputStream()) {
+            pem = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        pem = pem.replace("-----BEGIN PUBLIC KEY-----", "")
+                .replace("-----END PUBLIC KEY-----", "")
+                .replaceAll("\\s", "");
+        byte[] decoded = Base64.getDecoder().decode(pem);
+        X509EncodedKeySpec keySpec = new X509EncodedKeySpec(decoded);
+        RSAPublicKey publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(keySpec);
         NimbusJwtDecoder nimbusJwtDecoder = NimbusJwtDecoder
-                .withSecretKey(new SecretKeySpec(bytes, "HmacSHA256"))
-                .macAlgorithm(MacAlgorithm.HS256)
+                .withPublicKey(publicKey)
+                .signatureAlgorithm(SignatureAlgorithm.RS256)
                 .build();
         nimbusJwtDecoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer),
                 new JwtClaimValidator<List<String>>("aud", aud -> aud != null && aud.contains(audience))));
@@ -49,8 +61,11 @@ public class SecurityConfig {
             List<String> roles = jwt.getClaimAsStringList("roles");
 
             if (roles != null) for (String role : roles) {
-                if (List.of("PRODUCT_ADMIN", "RATE_MAKER", "RATE_CHECKER", "CUSTOMER", "AUDITOR").contains(role))
-                    result.add(new SimpleGrantedAuthority("ROLE_" + role));
+                String normalizedRole = role.startsWith("ROLE_")
+                        ? role.substring("ROLE_".length())
+                        : role;
+                if (List.of("ADMIN", "CUSTOMER", "DEPOSIT_CHECKER", "DEPOSIT_STAFF", "RATE_ADMIN").contains(normalizedRole))
+                    result.add(new SimpleGrantedAuthority("ROLE_" + normalizedRole));
             }
             return result;
         });
@@ -71,9 +86,9 @@ public class SecurityConfig {
                     a.requestMatchers("/actuator/health").permitAll();
                     if (demo) a.requestMatchers("/h2-console", "/h2-console/**").permitAll();
                     a.requestMatchers(HttpMethod.POST,
-                            "/api/v1/maturity/calculate/**").hasRole("PRODUCT_ADMIN");
+                            "/api/v1/maturity/calculate/**").hasAnyRole("ADMIN", "DEPOSIT_STAFF");
                     a.requestMatchers(HttpMethod.GET,
-                            "/api/v1/maturity/history/**").hasRole("PRODUCT_ADMIN");
+                            "/api/v1/maturity/history/**").hasAnyRole("ADMIN", "DEPOSIT_STAFF", "DEPOSIT_CHECKER");
                     a.anyRequest().denyAll();
                 })
                 .oauth2ResourceServer(o ->
