@@ -1,15 +1,18 @@
 package com.example.depositaccountservice.config;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Arrays;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -17,27 +20,37 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 public class SecurityConfig {
 
     @Bean
-   public JwtDecoder jwtDecoder(@Value("${security.jwt.secret}") String secret,
+    public JwtDecoder jwtDecoder(@Value("${spring.security.oauth2.resourceserver.jwt.public-key-location}") Resource publicKeyResource,
                           @Value("${security.jwt.issuer}") String issuer,
-                          @Value("${security.jwt.audience}") String audience) {
+                          @Value("${security.jwt.audience}") String audience) throws Exception {
 
-        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+        String pem;
+        try (var inputStream = publicKeyResource.getInputStream()) {
+            pem = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        }
 
-        if (bytes.length < 32) throw new IllegalStateException("JWT_SECRET must contain at least 32 bytes");
+        pem = pem.replace("-----BEGIN PUBLIC KEY-----", "")
+                .replace("-----END PUBLIC KEY-----", "")
+                .replaceAll("\\s", "");
+        byte[] decoded = Base64.getDecoder().decode(pem);
+        X509EncodedKeySpec keySpec = new X509EncodedKeySpec(decoded);
+        RSAPublicKey publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(keySpec);
 
-        SecretKey key = new SecretKeySpec(bytes, "HmacSHA256");
-
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(publicKey)
+                .signatureAlgorithm(SignatureAlgorithm.RS256).build();
 
         OAuth2TokenValidator<Jwt> validator = new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(issuer),
@@ -57,8 +70,12 @@ public class SecurityConfig {
             List<GrantedAuthority> result = new ArrayList<>(scopes.convert(jwt));
             List<String> roles = jwt.getClaimAsStringList("roles");
             if (roles != null) for (String role : roles) {
-                if (List.of("PRODUCT_ADMIN", "RATE_MAKER", "RATE_CHECKER", "CUSTOMER", "AUDITOR").contains(role))
-                    result.add(new SimpleGrantedAuthority("ROLE_" + role));
+                String normalizedRole = role.startsWith("ROLE_")
+                        ? role.substring("ROLE_".length())
+                        : role;
+                if (List.of("ADMIN", "CUSTOMER", "DEPOSIT_CHECKER", "DEPOSIT_STAFF", "RATE_ADMIN",
+                        "PRODUCT_ADMINISTRATOR").contains(normalizedRole))
+                    result.add(new SimpleGrantedAuthority("ROLE_" + normalizedRole));
             }
             return result;
         });
@@ -66,19 +83,42 @@ public class SecurityConfig {
         converter.setPrincipalClaimName("sub");
         return converter;
     }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.setAllowedOriginPatterns(List.of(
+                "http://localhost:*",
+                "http://127.0.0.1:*",
+                "https://localhost:*",
+                "https://127.0.0.1:*",
+                "http://localhost:3000",
+                "http://localhost:5173"));
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of("*"));
+        configuration.setAllowCredentials(false);
+        configuration.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
+    }
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthenticationConverter converter, Environment environment) throws Exception {
 
         boolean demo = Arrays.asList(environment.getActiveProfiles()).contains("demo");
-        http.csrf(csrf -> csrf.disable())
+        http.cors(cors -> cors.configurationSource(corsConfigurationSource()))
+            .csrf(csrf -> csrf.disable())
             .headers(headers -> { if (demo) headers.frameOptions(frame -> frame.sameOrigin());
             })
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/actuator/health").permitAll();
                 if (demo) auth.requestMatchers("/h2-console", "/h2-console/**").permitAll();
-                auth.requestMatchers(HttpMethod.POST, "/api/v1/deposit-accounts").hasRole("PRODUCT_ADMIN");
-                auth.requestMatchers(HttpMethod.PATCH, "/api/v1/deposit-accounts/*/close").hasRole("PRODUCT_ADMIN");
+                auth.requestMatchers(HttpMethod.POST, "/api/v1/deposit-accounts").hasAnyRole("DEPOSIT_STAFF", "ADMIN", "PRODUCT_ADMINISTRATOR");
+                auth.requestMatchers(HttpMethod.PATCH, "/api/v1/deposit-accounts/*/close").hasAnyRole("DEPOSIT_CHECKER","ADMIN");
                 auth.requestMatchers(HttpMethod.GET, "/api/v1/deposit-accounts", "/api/v1/deposit-accounts/**").authenticated();
                 auth.anyRequest().denyAll();
             })
