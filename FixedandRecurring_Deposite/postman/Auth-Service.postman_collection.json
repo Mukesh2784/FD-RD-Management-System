@@ -1,0 +1,124 @@
+{
+  "info": {
+    "name": "FD RD Authentication Service",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use disposable test accounts. Postman must retain cookies. Local password reset requires local OTP mode and its own CSRF request."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api/v1/auth" },
+    { "key": "localBaseUrl", "value": "http://localhost:8081/api/v1/auth" },
+    { "key": "fullName", "value": "Test Customer" },
+    { "key": "email", "value": "customer@example.test" },
+    { "key": "password", "value": "replace-with-test-password" },
+    { "key": "newPassword", "value": "replace-with-new-test-password" },
+    { "key": "challengeId", "value": "" },
+    { "key": "otp", "value": "" },
+    { "key": "localCsrfToken", "value": "" },
+    { "key": "csrfToken", "value": "" },
+    { "key": "accessToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Get CSRF",
+      "request": { "method": "GET", "url": "{{baseUrl}}/csrf" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('CSRF token retrieved', function () { pm.response.to.have.status(200); });",
+        "if (pm.response.code === 200) pm.collectionVariables.set('csrfToken', pm.response.json().data.token);"
+      ] } }]
+    },
+    {
+      "name": "Register customer",
+      "request": { "method": "POST", "url": "{{baseUrl}}/register", "header": [
+        { "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ], "body": { "mode": "raw", "raw": "{\"fullName\":\"{{fullName}}\",\"email\":\"{{email}}\",\"password\":\"{{password}}\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Customer account created', function () { pm.response.to.have.status(201); pm.expect(pm.response.json().data.roles).to.eql(['ROLE_CUSTOMER']); });"
+      ] } }]
+    },
+    {
+      "name": "Login",
+      "request": { "method": "POST", "url": "{{baseUrl}}/login", "header": [
+        { "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ], "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\",\"password\":\"{{password}}\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Login succeeds', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().data.tokenType).to.eql('Bearer'); });",
+        "if (pm.response.code === 200) pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "Get current user",
+      "request": { "method": "GET", "url": "{{baseUrl}}/me", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }] },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Profile returned', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().data.roles).to.be.an('array'); });"] } }]
+    },
+    {
+      "name": "Refresh token",
+      "request": { "method": "POST", "url": "{{baseUrl}}/refresh", "header": [{ "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }] },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Refresh succeeds', function () { pm.response.to.have.status(200); });",
+        "if (pm.response.code === 200) pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "Logout",
+      "request": { "method": "POST", "url": "{{baseUrl}}/logout", "header": [
+        { "key": "Authorization", "value": "Bearer {{accessToken}}" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ] },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Logout succeeds', function () { pm.response.to.have.status(200); });"] } }]
+    },
+    {
+      "name": "Get local CSRF",
+      "request": { "method": "GET", "url": "{{localBaseUrl}}/csrf" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Local CSRF token retrieved', function () { pm.response.to.have.status(200); });",
+        "if (pm.response.code === 200) pm.collectionVariables.set('localCsrfToken', pm.response.json().data.token);"
+      ] } }]
+    },
+    {
+      "name": "Forgot password (local only)",
+      "request": { "method": "POST", "url": "{{localBaseUrl}}/forgot-password", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{localCsrfToken}}" }],
+        "body": { "mode": "raw", "raw": "{\"email\":\"{{email}}\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('Local OTP returned', function () { pm.response.to.have.status(200); });",
+        "if (pm.response.code === 200) { pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId); pm.collectionVariables.set('otp', pm.response.json().data.otp); }"
+      ] } }]
+    },
+    {
+      "name": "Reset password (local only)",
+      "request": { "method": "POST", "url": "{{localBaseUrl}}/reset-password", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{localCsrfToken}}" }],
+        "body": { "mode": "raw", "raw": "{\"challengeId\":\"{{challengeId}}\",\"otp\":\"{{otp}}\",\"newPassword\":\"{{newPassword}}\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Password reset succeeds', function () { pm.response.to.have.status(200); });"] } }]
+    },
+    {
+      "name": "Negative - duplicate customer email",
+      "request": { "method": "POST", "url": "{{baseUrl}}/register", "header": [
+        { "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ], "body": { "mode": "raw", "raw": "{\"fullName\":\"{{fullName}}\",\"email\":\"{{email}}\",\"password\":\"{{password}}\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Duplicate email rejected', function () { pm.response.to.have.status(409); pm.expect(pm.response.json().errorCode).to.eql('EMAIL_ALREADY_EXISTS'); });"] } }]
+    },
+    {
+      "name": "Negative - weak registration password",
+      "request": { "method": "POST", "url": "{{baseUrl}}/register", "header": [
+        { "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ], "body": { "mode": "raw", "raw": "{\"fullName\":\"Test Customer\",\"email\":\"weak@example.test\",\"password\":\"weak\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Weak password rejected', function () { pm.response.to.have.status(400); });"] } }]
+    },
+    {
+      "name": "Negative - invalid credentials",
+      "request": { "method": "POST", "url": "{{baseUrl}}/login", "header": [
+        { "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{csrfToken}}" }
+      ], "body": { "mode": "raw", "raw": "{\"email\":\"unknown@example.test\",\"password\":\"not-a-valid-password\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Generic credentials error', function () { pm.response.to.have.status(401); pm.expect(pm.response.json().errorCode).to.eql('INVALID_CREDENTIALS'); });"] } }]
+    },
+    {
+      "name": "Negative - missing CSRF",
+      "request": { "method": "POST", "url": "{{baseUrl}}/refresh" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('CSRF rejected', function () { pm.response.to.have.status(403); });"] } }]
+    },
+    {
+      "name": "Negative - invalid local OTP",
+      "request": { "method": "POST", "url": "{{localBaseUrl}}/reset-password", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-XSRF-TOKEN", "value": "{{localCsrfToken}}" }],
+        "body": { "mode": "raw", "raw": "{\"challengeId\":\"{{challengeId}}\",\"otp\":\"wrong\",\"newPassword\":\"ExamplePassword1!\"}" } },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('Invalid token rejected', function () { pm.response.to.have.status(400); });"] } }]
+    }
+  ]
+}
